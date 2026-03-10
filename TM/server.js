@@ -5,16 +5,28 @@ const qrcode = require('qrcode');
 const app = express();
 app.use(express.json());
 
-// كلمة سر خاصة بك لحماية الرابط الخاص بك من المتطفلين
+// كلمة سر خاصة بك لحماية الرابط الخاص بك من المتطفلين (لا تنساها)
 const MY_SECRET_KEY = "Fes2024_PrayerBot"; 
 
 let qrCodeData = "";
 let isConnected = false;
 
-// 1. تهيئة عميل واتساب
+// 1. تهيئة عميل واتساب (مع إعدادات مخصصة للخوادم السحابية مثل Render)
 const client = new Client({
     authStrategy: new LocalAuth(),
-    puppeteer: { args: ['--no-sandbox', '--disable-setuid-sandbox'] }
+    puppeteer: { 
+        headless: true,
+        args: [
+            '--no-sandbox', 
+            '--disable-setuid-sandbox',
+            '--disable-dev-shm-usage',
+            '--disable-accelerated-2d-canvas',
+            '--no-first-run',
+            '--no-zygote',
+            '--single-process',
+            '--disable-gpu'
+        ] 
+    }
 });
 
 client.on('qr', async (qr) => {
@@ -35,6 +47,7 @@ client.on('disconnected', () => {
     console.log("تم فصل الواتساب، يرجى مسح الكود من جديد.");
 });
 
+// بدء تشغيل عميل واتساب
 client.initialize();
 
 // ==========================================
@@ -56,20 +69,24 @@ app.get('/', (req, res) => {
             .status { font-size: 20px; font-weight: bold; margin-top: 20px; }
             .connected { color: #25D366; }
             .waiting { color: #f39c12; }
+            .footer { margin-top: 20px; font-size: 12px; color: #777; }
         </style>
         <script>
-            // تحديث الصفحة كل 3 ثواني لجلب أحدث QR أو حالة
-            setInterval(() => { window.location.reload(); }, 3000);
+            // تحديث الصفحة تلقائياً كل 3 ثواني لجلب أحدث QR أو حالة
+            if (!${isConnected}) {
+                setInterval(() => { window.location.reload(); }, 3000);
+            }
         </script>
     </head>
     <body>
         <div class="container">
             <h1>🕌 بوت مواقيت الصلاة</h1>
             ${isConnected 
-                ? '<div class="status connected">✅ تم الربط بنجاح! البوت جاهز للعمل.</div>' 
+                ? '<div class="status connected">✅ تم الربط بنجاح! البوت جاهز للعمل.</div><p>يمكنك الآن إغلاق هذه الصفحة.</p>' 
                 : `<div class="status waiting">⏳ في انتظار مسح الكود...</div>
-                   ${qrCodeData ? `<img src="${qrCodeData}" alt="QR Code">` : '<p>جاري توليد الكود...</p>'}`
+                   ${qrCodeData ? `<img src="${qrCodeData}" alt="QR Code">` : '<p>جاري توليد الكود، يرجى الانتظار...</p>'}`
             }
+            <div class="footer">مدعوم بواسطة Node.js & Render</div>
         </div>
     </body>
     </html>
@@ -78,32 +95,40 @@ app.get('/', (req, res) => {
 });
 
 // ==========================================
-// 3. رابط الـ API الخاص بك (URL) لاستقبال أوامر Cloudflare
+// 3. رابط الـ API الخاص بك (URL) لاستقبال الأوامر
 // ==========================================
 app.post('/api/send-message', async (req, res) => {
     const { secret, phone, message } = req.body;
 
-    // حماية الرابط
+    // حماية الرابط من أي وصول غير مصرح به
     if (secret !== MY_SECRET_KEY) {
         return res.status(403).json({ error: "غير مصرح لك!" });
     }
 
     if (!isConnected) {
-        return res.status(500).json({ error: "الواتساب غير متصل بالخادم." });
+        return res.status(500).json({ error: "الواتساب غير متصل بالخادم. يرجى مسح الـ QR." });
+    }
+
+    if (!phone || !message) {
+        return res.status(400).json({ error: "رقم الهاتف أو الرسالة مفقودة." });
     }
 
     try {
-        // تنسيق الرقم (إزالة الـ + وإضافة @c.us)
+        // تنسيق الرقم (إزالة رمز الزائد + وإضافة صيغة الواتساب @c.us)
         const chatId = phone.replace('+', '') + "@c.us";
         await client.sendMessage(chatId, message);
+        console.log(`تم إرسال الرسالة إلى ${phone}`);
         res.json({ success: true, message: "تم إرسال الرسالة بنجاح!" });
     } catch (error) {
+        console.error("خطأ في إرسال الرسالة:", error);
         res.status(500).json({ error: error.message });
     }
 });
 
-// تشغيل الخادم
+// ==========================================
+// 4. تشغيل الخادم
+// ==========================================
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
-    console.log(`خادم الواتساب يعمل على المنفذ ${PORT}`);
+    console.log(`🚀 خادم الواتساب يعمل على المنفذ ${PORT}`);
 });
